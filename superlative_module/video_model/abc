@@ -1,0 +1,148 @@
+# Paths
+objects_dir = "Objects"
+splits_dir = "Splits"
+train_dir = os.path.join(splits_dir, "train")
+test_dir = os.path.join(splits_dir, "test")
+val_dir = os.path.join(splits_dir, "validation")
+
+# Create Splits directory if not exists
+if not os.path.exists(splits_dir):
+    os.makedirs(splits_dir)
+
+# Get the list of class names
+class_names = os.listdir(objects_dir)
+
+# Create train, test, validation directories
+for directory in [train_dir, test_dir, val_dir]:
+    if not os.path.exists(directory):
+        os.makedirs(directory)
+
+# Create subdirectories for each class in train, test, validation directories
+for class_name in class_names:
+    for directory in [train_dir, test_dir, val_dir]:
+        class_dir = os.path.join(directory, class_name)
+        if not os.path.exists(class_dir):
+            os.makedirs(class_dir)
+
+class_names = os.listdir(objects_dir)
+print(class_names)
+
+# Split data into train, test, validation sets and move videos
+for class_name in class_names:
+    # List videos for the current class
+    class_videos = [video for video in os.listdir(os.path.join(objects_dir, class_name)) if video.endswith(".mp4")]
+
+    # Split data into train and test sets (80% train, 20% test)
+    train_videos, test_val_videos = train_test_split(class_videos, test_size=0.2, random_state=42)
+    # Split remaining data into test and validation sets (50% test, 50% validation)
+    test_videos, val_videos = train_test_split(test_val_videos, test_size=0.5, random_state=42)
+
+    # Move videos to appropriate directories
+    for video in train_videos:
+        src = os.path.join(objects_dir, class_name, video)
+        dst = os.path.join(train_dir, class_name, video)
+        shutil.copy(src, dst)
+
+    for video in test_videos:
+        src = os.path.join(objects_dir, class_name, video)
+        dst = os.path.join(test_dir, class_name, video)
+        shutil.copy(src, dst)
+
+    for video in val_videos:
+        src = os.path.join(objects_dir, class_name, video)
+        dst = os.path.join(val_dir, class_name, video)
+        shutil.copy(src, dst)
+
+
+# Define the directory paths
+train_videos_dir = "Splits/train"  # Update with your actual directory path
+validation_videos_dir = "Splits/validation"
+
+# Custom data generator for videos
+def video_data_generator(directory, batch_size, target_size=(224, 224), shuffle=True):
+    video_folders = os.listdir(directory)
+    num_classes = len(video_folders)
+    class_indices = {class_name: i for i, class_name in enumerate(video_folders)}
+
+    while True:
+        if shuffle:
+            np.random.shuffle(video_folders)
+
+        for class_name in video_folders:
+            class_dir = os.path.join(directory, class_name)
+            videos = os.listdir(class_dir)
+            if shuffle:
+                np.random.shuffle(videos)
+
+            frames = []
+            labels = []
+            for video in videos[:batch_size // num_classes]:
+                video_path = os.path.join(class_dir, video)
+                frames.extend(extract_frames(video_path, target_size))
+                labels.extend([class_indices[class_name]] * len(frames))
+
+                if len(frames) >= batch_size:
+                    frames = np.array(frames[:batch_size])
+                    labels = np.array(labels[:batch_size])
+                    yield frames, labels
+                    frames = []
+                    labels = []
+
+def extract_frames(video_path, target_size):
+    cap = cv2.VideoCapture(video_path)
+    frames = []
+
+    while True:
+        ret, frame = cap.read()
+        if not ret:
+            break
+        frame = cv2.resize(frame, target_size)
+        frames.append(frame)
+
+    cap.release()
+    return frames
+
+# Example usage:
+batch_size = 32
+train_generator = video_data_generator(train_videos_dir, batch_size)
+validation_generator = video_data_generator(validation_videos_dir, batch_size)
+
+# Example of using the generators for training
+for i, (X_train, y_train) in enumerate(train_generator):
+    # Perform training steps using X_train and y_train
+    print(f"Batch {i+1}: Training data shape: {X_train.shape}, Labels shape: {y_train.shape}")
+    if i == 4:  # Stop after 5 batches for demonstration
+        break
+
+for i, (X_val, y_val) in enumerate(validation_generator):
+    # Perform validation steps using X_val and y_val
+    print(f"Batch {i+1}: Validation data shape: {X_val.shape}, Labels shape: {y_val.shape}")
+    if i == 4:  # Stop after 5 batches for demonstration
+        break
+
+
+
+
+# Define the CNN model
+model = Sequential([
+    Conv2D(32, (3, 3), activation='relu', input_shape=(224, 224, 3)),
+    MaxPooling2D((2, 2)),
+    Conv2D(64, (3, 3), activation='relu'),
+    MaxPooling2D((2, 2)),
+    Conv2D(128, (3, 3), activation='relu'),
+    MaxPooling2D((2, 2)),
+    Flatten(),
+    Dense(128, activation='relu'),
+    Dropout(0.5),
+    Dense(len(class_names), activation='softmax')  # Assuming len(class_names) gives the number of classes
+])
+
+# Compile the model
+model.compile(loss='sparse_categorical_crossentropy', optimizer='adam', metrics=['accuracy'])
+
+# Manually count the number of samples in the training and validation sets
+train_samples = sum(len(os.listdir(os.path.join(train_videos_dir, class_name))) for class_name in class_names)
+validation_samples = sum(len(os.listdir(os.path.join(validation_videos_dir, class_name))) for class_name in class_names)
+print(train_samples)
+print(validation_samples)
+
